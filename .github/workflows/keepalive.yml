@@ -1,0 +1,18 @@
+name: Håll Supabase vaken
+
+# Skickar en liten förfrågan till databasen två gånger i veckan (måndag och torsdag),
+# så att Supabase inte pausar projektet för inaktivitet.
+on:
+  schedule:
+    - cron: '17 6 * * 1,4'
+  workflow_dispatch:   # gör att du kan köra den för hand under Actions
+
+jobs:
+  ping:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Skicka en förfrågan till databasen
+        run: |
+          curl --fail --silent --show-error \
+            "https://clxayzcpewtvufsmyndk.supabase.co/rest/v1/teams?select=id&limit=1" \
+            -H "apikey: sb_publishable_OUCxN3xzMj5mY-yZR44R_Q_lv7xn5KF"

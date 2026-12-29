@@ -2,6 +2,13 @@
 <html lang="sv"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Borrefighten</title>
+<link rel="manifest" href="manifest.webmanifest">
+<meta name="theme-color" content="#C2410C">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Borrefighten">
+<link rel="apple-touch-icon" href="icon-180.png">
+<link rel="icon" href="icon-192.png">
 <link href="https://fonts.googleapis.com/css2?family=Barlow:wght@400;500;600&family=Barlow+Condensed:wght@600;700&display=swap" rel="stylesheet">
 <style>
 :root{--bg:#F4EDE0;--card:#FFFAF0;--tx:#1F1A14;--mut:#6B5D4B;--ac:#C2410C;--ac2:#EADFCB;--bd:#D9CDB6;--ink:#1F1A14;color-scheme:light}
@@ -58,11 +65,12 @@ const myTeam=()=>D.teams.find(t=>t.created_by===me.id);
 const teamName=id=>(D.teams.find(t=>t.id==id)||{}).name||'?';
 const photoUrl=p=>sb.storage.from('catch-photos').getPublicUrl(p).data.publicUrl;
 
+let recov=false;
 async function boot(){
   if(SETUP){$('v').innerHTML='<div class="card">Fyll i SUPABASE_URL och SUPABASE_KEY högst upp i filen.</div>';return}
   const {data}=await sb.auth.getSession();
   me=data.session?.user||null;
-  sb.auth.onAuthStateChange((e,s)=>{if(e==='SIGNED_OUT'){me=null;render()}});
+  sb.auth.onAuthStateChange((e,s)=>{if(e==='SIGNED_OUT'){me=null;render()}if(e==='PASSWORD_RECOVERY'){recov=true;me=s?.user||me;$('v').innerHTML=vRecov();$('n').innerHTML=''}});
   if(me)await load();else render();
 }
 function vAuth(){
@@ -71,7 +79,28 @@ function vAuth(){
   <label>E-post</label><input id="ae" type="email" autocomplete="email">
   <label>Lösenord (minst 6 tecken)</label><input id="ap" type="password" autocomplete="current-password">
   <button onclick="login(false)">Logga in</button><button class="sec" onclick="login(true)">Skapa konto</button>
+  <button class="sec" onclick="forgot()">Glömt lösenord?</button>
   <div id="aerr" class="err"></div></div>`;
+}
+async function forgot(){
+  const email=$('ae').value.trim(),e=$('aerr');
+  if(!email){e.textContent='Skriv din e-post först.';return}
+  const r=await sb.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});
+  e.textContent=r.error?r.error.message:'Vi har skickat en länk för att välja nytt lösenord. Kolla mejlen (även skräpposten).';
+}
+function vRecov(){
+  return `<div class="card"><h2>Nytt lösenord</h2>
+  <label>Nytt lösenord (minst 6 tecken)</label><input id="np" type="password" autocomplete="new-password">
+  <button onclick="setPw()">Spara lösenord</button><div id="aerr" class="err"></div></div>`;
+}
+async function setPw(){
+  const pw=$('np').value,e=$('aerr');
+  if(pw.length<6){e.textContent='Minst 6 tecken.';return}
+  const r=await sb.auth.updateUser({password:pw});
+  if(r.error){e.textContent=r.error.message;return}
+  recov=false;history.replaceState(null,'',location.pathname);
+  const {data}=await sb.auth.getSession();me=data.session?.user||null;
+  if(me)await load();else render();
 }
 async function login(up){
   const email=$('ae').value.trim(),password=$('ap').value,name=$('an').value.trim(),e=$('aerr');
@@ -104,6 +133,7 @@ async function load(){
   render();
 }
 function render(){
+  if(recov){$('v').innerHTML=vRecov();$('n').innerHTML='';return}
   if(SETUP)return;
   if(!me){$('v').innerHTML=vAuth();$('n').innerHTML='';return}
   if(!(tab==='serie'&&openComp&&csub==='report'))pend=null;
@@ -307,6 +337,17 @@ function delBtn(x){
   return x.id==delId?`<div style="margin-top:6px"><input id="dw" placeholder="Anledning, t.ex. fusk"><button style="background:#c0392b;color:#fff" onclick="doDel('${x.id}')">Bekräfta borttagning</button><button class="sec" onclick="delId=null;render()">Avbryt</button></div>`
     :`<button class="sec" onclick="delId='${x.id}';render()">Ta bort</button>`;
 }
+function ownBtn(x,comp){
+  if(x.user_id!==me.id||x.removed_at||comp.created_by===me.id)return '';
+  if(Date.now()-new Date(x.created_at)>10*60*1000||Date.now()>new Date(comp.ends_at))return '';
+  return x.id==delId?`<div style="margin-top:6px"><button style="background:#c0392b;color:#fff" onclick="doDelOwn('${x.id}')">Ja, ta bort min fångst</button><button class="sec" onclick="delId=null;render()">Avbryt</button></div>`
+    :`<button class="sec" onclick="delId='${x.id}';render()">Ångra fångst</button>`;
+}
+async function doDelOwn(id){
+  const r=await sb.rpc('remove_own_catch',{id_in:id});
+  if(r.error){fail(r.error.message);return}
+  delId=null;await load();
+}
 async function doDel(id){
   const r=await sb.rpc('remove_catch',{id_in:id,reason:$('dw').value.trim()});
   if(r.error){fail(r.error.message);return}
@@ -316,7 +357,7 @@ function vFeed(){
   const fc=openComp,comp=D.comps.find(c=>c.id==fc),admin=comp.created_by===me.id;
   const list=D.catches.filter(x=>x.competition_id==fc);
   const head='';
-  return head+(list.map(x=>`<div class="card" style="display:flex;gap:12px;${x.removed_at?'opacity:.55':''}"><a href="${photoUrl(x.photo_path)}" target="_blank"><img src="${photoUrl(x.photo_path)}" alt="" style="width:96px;height:96px;flex:none;border-radius:8px;object-fit:cover"></a><div><b>${esc(teamName(x.team_id))}</b><div class="cond" style="font-size:34px;line-height:1.05;color:var(--ac)">${+x.length_cm} cm</div><div class="mut">${esc(x.species)}<br>${fmt(x.created_at)}</div>${x.lat!=null?`<div class="mut"><a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${x.lat}&mlon=${x.lon}#map=15/${x.lat}/${x.lon}">Visa plats</a></div>`:''}${x.removed_at?`<div class="err">Borttagen: ${esc(x.removed_reason||'ingen anledning angiven')}</div>`:(admin?delBtn(x):'')}</div></div>`).join('')||'<div class="card mut">Inga fångster än.</div>');
+  return head+(list.map(x=>`<div class="card" style="display:flex;gap:12px;${x.removed_at?'opacity:.55':''}"><a href="${photoUrl(x.photo_path)}" target="_blank"><img src="${photoUrl(x.photo_path)}" alt="" style="width:96px;height:96px;flex:none;border-radius:8px;object-fit:cover"></a><div><b>${esc(teamName(x.team_id))}</b><div class="cond" style="font-size:34px;line-height:1.05;color:var(--ac)">${+x.length_cm} cm</div><div class="mut">${esc(x.species)}<br>${fmt(x.created_at)}</div>${x.lat!=null?`<div class="mut"><a target="_blank" rel="noopener" href="https://www.openstreetmap.org/?mlat=${x.lat}&mlon=${x.lon}#map=15/${x.lat}/${x.lon}">Visa plats</a></div>`:''}${x.removed_at?`<div class="err">Borttagen: ${esc(x.removed_reason||'ingen anledning angiven')}</div>`:(admin?delBtn(x):ownBtn(x,comp))}</div></div>`).join('')||'<div class="card mut">Inga fångster än.</div>');
 }
 
 // ---- Lag ----
